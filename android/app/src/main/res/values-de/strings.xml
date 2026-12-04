@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SUPERHOT</string>
+    <string name="launcher_title">SUPERHOT</string>
+    <string name="launcher_subtitle">Android Clean-Room Lazy-JIT Port v%1$s (Vulkan + Natives Mono)</string>
+
+    <string name="btn_play">SPIELEN</string>
+    <string name="btn_pick_folder">Spielordner importieren…</string>
+    <string name="btn_pick_pack">ZIP-Paket importieren…</string>
+    <string name="opt_full_res">Volle Display-Auflösung (aus = %1$dp, schneller)</string>
+    <string name="opt_touch_controls">Touch-Steuerung einblenden</string>
+
+    <string name="status_ready">Spieldateien bereit (%1$s)\nDer erste Start kompiliert Funktionen in den lokalen JIT-Cache; weitere Starts sind deutlich schneller.</string>
+    <string name="status_missing">Noch keine SUPERHOT Linux-PC-Spieldateien gefunden.\nFreier Speicher: %1$.1f GB (benötigt ca. 4,1 GB).\n\nWähle deinen SUPERHOT-Ordner (mit UnityPlayer.so und SUPERHOT_Data/) oder ein ZIP-Archiv.</string>
+    <string name="status_pack_found">Archiv gefunden (%1$s, %2$.2f GB) — wird automatisch entpackt…</string>
+    <string name="status_importing_folder">Spielordner wird importiert…</string>
+    <string name="status_unpacking">Entpacke %1$s…</string>
+    <string name="status_progress">%1$s — %2$.2f / %3$.2f GB (%4$d%%, %5$.1f MB/s)</string>
+    <string name="status_cannot_open_file">Ausgewählte Datei kann nicht geöffnet werden: %1$s</string>
+
+    <string name="launcher_help">Diese APK enthält keinerlei Spieldateien oder urheberrechtlich geschützte Inhalte.\n\nSo importierst du deine eigene Linux-PC-Kopie von SUPERHOT:\n• Kopiere den SUPERHOT-Ordner (UnityPlayer.so + SUPERHOT_Data/) auf das Gerät und tippe auf „Spielordner importieren…“, ODER\n• Wähle ein ZIP-Archiv über „ZIP-Paket importieren…“, ODER\n• Kopiere die Dateien direkt per USB/ADB nach:\n  %1$s\n\nSteuerung: Linker Stick bewegt (WASD), rechts ziehen dreht die Kamera, tippen/FEUER schießt, WURF wirft/wechselt, SPRUNG springt, ENTER bestätigt piOS-Menüs. Maus, Tastatur und Gamepad werden ebenfalls unterstützt.</string>
+
+    <string name="err_missing_files_dir">UnityPlayer.so und SUPERHOT_Data/ wurden im ausgewählten Ordner nicht gefunden. Bitte den SUPERHOT Linux-PC-Ordner auswählen.</string>
+    <string name="err_no_space">Nicht genug freier Speicher: benötigt %1$.2f GB, nur %2$.2f GB verfügbar.</string>
+    <string name="err_no_space_unpack">Nicht genug freier Speicher zum Entpacken: benötigt %1$.2f GB, nur %2$.2f GB verfügbar.</string>
+    <string name="err_import_cancelled">Import abgebrochen.</string>
+    <string name="err_unpack_cancelled">Entpacken abgebrochen.</string>
+    <string name="err_cancelled_short">Abgebrochen</string>
+    <string name="err_import_failed">Import fehlgeschlagen: %1$s</string>
+    <string name="err_unpack_failed">Entpacken fehlgeschlagen: %1$s</string>
+    <string name="err_pack_missing_files">UnityPlayer.so wurde im ZIP-Archiv nicht gefunden. Stelle sicher, dass das Archiv die Linux-PC-Dateien von SUPERHOT enthält.</string>
+    <string name="err_pack_incomplete">Archiv entpackt, aber erforderliche Dateien (UnityPlayer.so oder SUPERHOT_Data/) fehlen.</string>
+    <string name="err_cannot_write">Datei konnte nicht geschrieben werden: %1$s</string>
+    <string name="err_zip_eof">Unerwartetes Ende der ZIP-Datei.</string>
+    <string name="err_zip_too_small">Datei ist zu klein für ein gültiges ZIP-Archiv.</string>
+    <string name="err_zip_no_cd">ZIP-Inhaltsverzeichnis nicht gefunden.</string>
+    <string name="err_zip64_header">Ungültiger ZIP64-Header.</string>
+    <string name="err_zip_cd_too_large">ZIP-Inhaltsverzeichnis zu groß (%1$d Bytes).</string>
+    <string name="err_zip_bad_entry">Beschädigter ZIP-Eintrag bei Offset %1$d.</string>
+    <string name="err_zip_bad_local_header">Ungültiger lokaler ZIP-Header für %1$s.</string>
+    <string name="err_zip_unsupported_method">Nicht unterstützte ZIP-Kompression (%1$d) für %2$s.</string>
+    <string name="msg_import_done">%1$d Dateien (%2$.2f GB) importiert. Bereit zum Spielen!</string>
+    <string name="msg_unpack_done">%1$.2f GB entpackt. Bereit zum Spielen!</string>
+
+    <!-- Touch HUD buttons -->
+    <string name="pad_fire">FEUER</string>
+    <string name="pad_throw">WURF</string>
+    <string name="pad_jump">SPRUNG</string>
+    <string name="pad_enter">ENTER</string>
+    <string name="pad_menu">ESC</string>
+    <string name="pad_toggle">PAD</string>
+</resources>

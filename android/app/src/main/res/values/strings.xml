@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SUPERHOT</string>
+    <string name="launcher_title">SUPERHOT</string>
+    <string name="launcher_subtitle">Android Clean-Room Lazy JIT Port v%1$s (Vulkan + Native Mono)</string>
+
+    <string name="btn_play">PLAY</string>
+    <string name="btn_pick_folder">Import Game Folder…</string>
+    <string name="btn_pick_pack">Import ZIP Pack…</string>
+    <string name="opt_full_res">Full display resolution (off = %1$dp, faster)</string>
+    <string name="opt_touch_controls">Show on-screen touch controls</string>
+
+    <string name="status_ready">Game files ready (%1$s)\nFirst launch compiles functions into the local JIT cache; subsequent launches start quickly.</string>
+    <string name="status_missing">No SUPERHOT Linux PC game files found yet.\nFree space: %1$.1f GB (needs ~4.1 GB).\n\nPick your SUPERHOT folder (containing UnityPlayer.so and SUPERHOT_Data/) or a ZIP archive of it.</string>
+    <string name="status_pack_found">Archive found (%1$s, %2$.2f GB) — unpacking automatically…</string>
+    <string name="status_importing_folder">Importing game folder…</string>
+    <string name="status_unpacking">Unpacking %1$s…</string>
+    <string name="status_progress">%1$s — %2$.2f / %3$.2f GB (%4$d%%, %5$.1f MB/s)</string>
+    <string name="status_cannot_open_file">Cannot open selected file: %1$s</string>
+
+    <string name="launcher_help">This APK contains zero game files or copyrighted assets.\n\nHow to import your own Linux PC copy of SUPERHOT:\n• Copy the SUPERHOT folder (UnityPlayer.so + SUPERHOT_Data/) onto this device and tap “Import Game Folder…”, OR\n• Select a ZIP archive via “Import ZIP Pack…”, OR\n• Copy directly via USB/ADB into:\n  %1$s\n\nControls: Left stick moves (WASD), right drag looks, tap/FIRE shoots, THROW throws/hotswaps, JUMP jumps, ENTER confirms piOS menus. Hardware mouse, keyboard, and gamepads are also supported.</string>
+
+    <string name="err_missing_files_dir">UnityPlayer.so and SUPERHOT_Data/ were not found in the selected folder. Pick the SUPERHOT Linux PC installation folder.</string>
+    <string name="err_no_space">Not enough free space: need %1$.2f GB, only %2$.2f GB available.</string>
+    <string name="err_no_space_unpack">Not enough free space to unpack: need %1$.2f GB, only %2$.2f GB available.</string>
+    <string name="err_import_cancelled">Import cancelled.</string>
+    <string name="err_unpack_cancelled">Unpacking cancelled.</string>
+    <string name="err_cancelled_short">Cancelled</string>
+    <string name="err_import_failed">Import failed: %1$s</string>
+    <string name="err_unpack_failed">Unpacking failed: %1$s</string>
+    <string name="err_pack_missing_files">UnityPlayer.so was not found inside the ZIP archive. Make sure the archive contains the SUPERHOT Linux PC files.</string>
+    <string name="err_pack_incomplete">Archive unpacked, but required files (UnityPlayer.so or SUPERHOT_Data/) are missing.</string>
+    <string name="err_cannot_write">Could not write file: %1$s</string>
+    <string name="err_zip_eof">Unexpected end of ZIP file.</string>
+    <string name="err_zip_too_small">File is too small to be a valid ZIP archive.</string>
+    <string name="err_zip_no_cd">ZIP central directory not found.</string>
+    <string name="err_zip64_header">Invalid ZIP64 header.</string>
+    <string name="err_zip_cd_too_large">ZIP central directory too large (%1$d bytes).</string>
+    <string name="err_zip_bad_entry">Corrupted ZIP central directory entry at offset %1$d.</string>
+    <string name="err_zip_bad_local_header">Invalid ZIP local header for %1$s.</string>
+    <string name="err_zip_unsupported_method">Unsupported ZIP compression method (%1$d) for %2$s.</string>
+    <string name="msg_import_done">Imported %1$d files (%2$.2f GB). Ready to play!</string>
+    <string name="msg_unpack_done">Unpacked %1$.2f GB. Ready to play!</string>
+
+    <!-- Touch HUD buttons -->
+    <string name="pad_fire">FIRE</string>
+    <string name="pad_throw">THROW</string>
+    <string name="pad_jump">JUMP</string>
+    <string name="pad_enter">ENTER</string>
+    <string name="pad_menu">ESC</string>
+    <string name="pad_toggle">PAD</string>
+</resources>
