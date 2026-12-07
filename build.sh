@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-VERSION="${SH_VERSION:-0.1.1}"
+VERSION="${SH_VERSION:-0.1.2}"
 IMAGE="${SH_BUILD_IMAGE:-fc2-build:1}"
 MONO_IMAGE="${SH_MONO_IMAGE:-tf-build:1}"
 

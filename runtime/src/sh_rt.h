@@ -207,5 +207,14 @@ void     sh_push_key(int xkeysym, int scancode, int pressed);
 void     sh_push_mouse_move(int x, int y, float rel_dx, float rel_dy);
 void     sh_push_mouse_delta(float dx, float dy);
 void     sh_push_mouse_button(int btn, int pressed);
+void     sh_set_pad_connected(int connected);
 void     sh_set_pad_state(uint32_t buttons, float lx, float ly, float rx, float ry, float lt, float rt);
 uint64_t sh_vk_present_count(void);
+
+/* Virtual Linux evdev gamepad helpers (bridged between x11_vk_shim.c and sysv_libc.c) */
+int      sh_evdev_is_path(const char *path);
+int      sh_evdev_is_fd(int fd);
+int      sh_evdev_open(void);
+int      sh_evdev_close(int fd);
+int      sh_evdev_ioctl(int fd, unsigned long req, void *arg);
+void     sh_evdev_fill_stat(void *x64_stat_dst);

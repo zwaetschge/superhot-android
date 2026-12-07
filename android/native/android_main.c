@@ -228,6 +228,23 @@ Java_ch_plum_superhot_GameActivity_nativeMouseButton(JNIEnv *env, jobject thiz,
     sh_push_mouse_button((int)button, pressed ? 1 : 0);
 }
 
+JNIEXPORT void JNICALL
+Java_ch_plum_superhot_GameActivity_nativeSetPadConnected(JNIEnv *env, jobject thiz,
+                                                         jboolean connected)
+{
+    (void)env; (void)thiz;
+    sh_set_pad_connected(connected ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL
+Java_ch_plum_superhot_GameActivity_nativePadState(JNIEnv *env, jobject thiz,
+                                                  jint buttons, jfloat lx, jfloat ly,
+                                                  jfloat rx, jfloat ry, jfloat lt, jfloat rt)
+{
+    (void)env; (void)thiz;
+    sh_set_pad_state((uint32_t)buttons, lx, ly, rx, ry, lt, rt);
+}
+
 JNIEXPORT jlong JNICALL
 Java_ch_plum_superhot_GameActivity_nativeGetFrameCount(JNIEnv *env, jobject thiz)
 {

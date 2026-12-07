@@ -8,7 +8,10 @@
     <string name="btn_pick_folder">Import Game Folder…</string>
     <string name="btn_pick_pack">Import ZIP Pack…</string>
     <string name="opt_full_res">Full display resolution (off = %1$dp, faster)</string>
-    <string name="opt_touch_controls">Show on-screen touch controls</string>
+    <string name="opt_touch_controls">Touch Controls</string>
+    <string name="touch_mode_auto">Auto (hide on controller)</string>
+    <string name="touch_mode_on">Always On</string>
+    <string name="touch_mode_off">Off</string>
 
     <string name="status_ready">Game files ready (%1$s)\nFirst launch compiles functions into the local JIT cache; subsequent launches start quickly.</string>
     <string name="status_missing">No SUPERHOT Linux PC game files found yet.\nFree space: %1$.1f GB (needs ~4.1 GB).\n\nPick your SUPERHOT folder (containing UnityPlayer.so and SUPERHOT_Data/) or a ZIP archive of it.</string>
@@ -18,7 +21,7 @@
     <string name="status_progress">%1$s — %2$.2f / %3$.2f GB (%4$d%%, %5$.1f MB/s)</string>
     <string name="status_cannot_open_file">Cannot open selected file: %1$s</string>
 
-    <string name="launcher_help">This APK contains zero game files or copyrighted assets.\n\nHow to import your own Linux PC copy of SUPERHOT:\n• Copy the SUPERHOT folder (UnityPlayer.so + SUPERHOT_Data/) onto this device and tap “Import Game Folder…”, OR\n• Select a ZIP archive via “Import ZIP Pack…”, OR\n• Copy directly via USB/ADB into:\n  %1$s\n\nControls: Left stick moves (WASD), right drag looks, tap/FIRE shoots, THROW throws/hotswaps, JUMP jumps, ENTER confirms piOS menus. Hardware mouse, keyboard, and gamepads are also supported.</string>
+    <string name="launcher_help">This APK contains zero game files or copyrighted assets.\n\nHow to import your own Linux PC copy of SUPERHOT:\n• Copy the SUPERHOT folder (UnityPlayer.so + SUPERHOT_Data/) onto this device and tap “Import Game Folder…”, OR\n• Select a ZIP archive via “Import ZIP Pack…”, OR\n• Copy directly via USB/ADB into:\n  %1$s\n\nControls: Native gamepad support (Xbox 360 layout with analog sticks, triggers &amp; auto-hide touch). Touch: left stick moves, right drag looks, tap/FIRE shoots, THROW throws, JUMP jumps, SWITCH hotswitches (E), RESTART restarts/reloads (hold R), ENTER confirms piOS menus.</string>
 
     <string name="err_missing_files_dir">UnityPlayer.so and SUPERHOT_Data/ were not found in the selected folder. Pick the SUPERHOT Linux PC installation folder.</string>
     <string name="err_no_space">Not enough free space: need %1$.2f GB, only %2$.2f GB available.</string>
@@ -61,6 +64,8 @@
     <string name="pad_fire">FIRE</string>
     <string name="pad_throw">THROW</string>
     <string name="pad_jump">JUMP</string>
+    <string name="pad_hotswitch">SWITCH</string>
+    <string name="pad_restart">RESTART</string>
     <string name="pad_enter">ENTER</string>
     <string name="pad_menu">ESC</string>
     <string name="pad_toggle">PAD</string>

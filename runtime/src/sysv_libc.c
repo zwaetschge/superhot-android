@@ -525,20 +525,35 @@ static int32_t shim_fscanf(SeCpu *c) {
 
 /* ---- Stat / File / Path shims ---- */
 static int32_t shim_xstat(SeCpu *c) {
+    const char *path = (const char *)(uintptr_t)ARG1(c);
+    if (sh_evdev_is_path(path)) {
+        if (ARG2(c)) sh_evdev_fill_stat((void *)(uintptr_t)ARG2(c));
+        return sh_ret(c, 0);
+    }
     struct stat st;
-    int r = stat((const char *)(uintptr_t)ARG1(c), &st);
+    int r = stat(path, &st);
     if (r == 0 && ARG2(c)) fill_x64_stat((void *)(uintptr_t)ARG2(c), &st);
     return sh_ret(c, (uint64_t)(int64_t)r);
 }
 static int32_t shim_lxstat(SeCpu *c) {
+    const char *path = (const char *)(uintptr_t)ARG1(c);
+    if (sh_evdev_is_path(path)) {
+        if (ARG2(c)) sh_evdev_fill_stat((void *)(uintptr_t)ARG2(c));
+        return sh_ret(c, 0);
+    }
     struct stat st;
-    int r = lstat((const char *)(uintptr_t)ARG1(c), &st);
+    int r = lstat(path, &st);
     if (r == 0 && ARG2(c)) fill_x64_stat((void *)(uintptr_t)ARG2(c), &st);
     return sh_ret(c, (uint64_t)(int64_t)r);
 }
 static int32_t shim_fxstat(SeCpu *c) {
+    int fd = (int)ARG1(c);
+    if (sh_evdev_is_fd(fd)) {
+        if (ARG2(c)) sh_evdev_fill_stat((void *)(uintptr_t)ARG2(c));
+        return sh_ret(c, 0);
+    }
     struct stat st;
-    int r = fstat((int)ARG1(c), &st);
+    int r = fstat(fd, &st);
     if (r == 0 && ARG2(c)) fill_x64_stat((void *)(uintptr_t)ARG2(c), &st);
     return sh_ret(c, (uint64_t)(int64_t)r);
 }
@@ -592,9 +607,19 @@ static int translate_x64_open_flags(int xf)
 
 static int32_t shim_open(SeCpu *c) {
     const char *path = (const char *)(uintptr_t)ARG0(c);
+    if (sh_evdev_is_path(path)) {
+        return sh_ret(c, (uint64_t)(int64_t)sh_evdev_open());
+    }
     int flags = translate_x64_open_flags((int)ARG1(c));
     mode_t mode = (mode_t)ARG2(c);
     return sh_ret(c, (uint64_t)(int64_t)open(path, flags, mode));
+}
+static int32_t shim_close(SeCpu *c) {
+    int fd = (int)ARG0(c);
+    if (sh_evdev_is_fd(fd)) {
+        return sh_ret(c, (uint64_t)(int64_t)sh_evdev_close(fd));
+    }
+    return sh_ret(c, (uint64_t)(int64_t)close(fd));
 }
 
 /* Clean-room iconv shim (Bionic iconv lacks full charset tables and can loop SDL_iconv_string) */
@@ -728,7 +753,13 @@ static int32_t shim_fcntl(SeCpu *c) {
     return sh_ret(c, (uint64_t)(int64_t)fcntl((int)ARG0(c), (int)ARG1(c), (long)ARG2(c)));
 }
 static int32_t shim_ioctl(SeCpu *c) {
-    return sh_ret(c, (uint64_t)(int64_t)ioctl((int)ARG0(c), (unsigned long)ARG1(c), (void *)(uintptr_t)ARG2(c)));
+    int fd = (int)ARG0(c);
+    unsigned long req = (unsigned long)ARG1(c);
+    void *arg = (void *)(uintptr_t)ARG2(c);
+    if (sh_evdev_is_fd(fd)) {
+        return sh_ret(c, (uint64_t)(int64_t)sh_evdev_ioctl(fd, req, arg));
+    }
+    return sh_ret(c, (uint64_t)(int64_t)ioctl(fd, req, arg));
 }
 static int32_t shim_statvfs(SeCpu *c) {
     return sh_ret(c, (uint64_t)(int64_t)statvfs((const char *)(uintptr_t)ARG0(c), (struct statvfs *)(uintptr_t)ARG1(c)));
@@ -982,6 +1013,7 @@ static const CustomSym g_custom[] = {
     { "readlink", shim_readlink },
     { "realpath", shim_realpath },
     { "open", shim_open }, { "open64", shim_open },
+    { "close", shim_close },
     { "iconv_open", shim_iconv_open }, { "iconv", shim_iconv }, { "iconv_close", shim_iconv_close },
     { "newlocale", shim_newlocale }, { "__newlocale", shim_newlocale },
     { "duplocale", shim_duplocale }, { "__duplocale", shim_duplocale },

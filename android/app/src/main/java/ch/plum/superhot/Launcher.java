@@ -42,6 +42,15 @@ public class Launcher extends Activity {
     static final String PREFS = "superhot";
     static final String PREF_FULL_RES = "full_res";
     static final String PREF_TOUCH_HUD = "touch_hud";
+    static final String PREF_TOUCH_MODE = "touch_mode";
+
+    static int loadTouchMode(SharedPreferences prefs) {
+        if (prefs.contains(PREF_TOUCH_MODE)) {
+            int m = prefs.getInt(PREF_TOUCH_MODE, PadView.TOUCH_MODE_AUTO);
+            if (m >= PadView.TOUCH_MODE_AUTO && m <= PadView.TOUCH_MODE_OFF) return m;
+        }
+        return prefs.getBoolean(PREF_TOUCH_HUD, true) ? PadView.TOUCH_MODE_AUTO : PadView.TOUCH_MODE_OFF;
+    }
 
     private TextView status;
     private ProgressBar bar;
@@ -148,13 +157,32 @@ public class Launcher extends Activity {
         fullRes.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean(PREF_FULL_RES, on).apply());
         col.addView(fullRes);
 
-        CheckBox touchHud = new CheckBox(this);
-        touchHud.setText(R.string.opt_touch_controls);
-        touchHud.setTextColor(Color.rgb(30, 30, 34));
-        touchHud.setPadding(dp(4), dp(4), 0, 0);
-        touchHud.setChecked(prefs.getBoolean(PREF_TOUCH_HUD, true));
-        touchHud.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean(PREF_TOUCH_HUD, on).apply());
-        col.addView(touchHud);
+        TextView touchLabel = new TextView(this);
+        touchLabel.setText(R.string.opt_touch_controls);
+        touchLabel.setTextColor(Color.rgb(40, 40, 46));
+        touchLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        touchLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        touchLabel.setPadding(dp(4), dp(12), 0, dp(4));
+        col.addView(touchLabel);
+
+        Spinner touchSpinner = new Spinner(this);
+        String[] touchLabels = new String[] {
+            getString(R.string.touch_mode_auto),
+            getString(R.string.touch_mode_on),
+            getString(R.string.touch_mode_off)
+        };
+        ArrayAdapter<String> touchAd = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, touchLabels);
+        touchAd.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        touchSpinner.setAdapter(touchAd);
+        touchSpinner.setSelection(loadTouchMode(prefs), false);
+        touchSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                prefs.edit().putInt(PREF_TOUCH_MODE, pos)
+                     .putBoolean(PREF_TOUCH_HUD, pos != PadView.TOUCH_MODE_OFF).apply();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        col.addView(touchSpinner);
 
         TextView vkLabel = new TextView(this);
         vkLabel.setText(R.string.vk_section_title);
@@ -301,6 +329,9 @@ public class Launcher extends Activity {
           .append(" (Android ").append(Build.VERSION.RELEASE).append(", API ").append(Build.VERSION.SDK_INT).append(")\n");
         sb.append("Resolution: ").append(prefs.getBoolean(PREF_FULL_RES, false)
                 ? "Native" : (GameActivity.RENDER_HEIGHT_DEFAULT + "p")).append("\n");
+        int tm = loadTouchMode(prefs);
+        String tmStr = (tm == PadView.TOUCH_MODE_ON) ? "Always On" : (tm == PadView.TOUCH_MODE_OFF ? "Off" : "Auto");
+        sb.append("Touch Controls: ").append(tmStr).append(" | Native Gamepad: evdev Xbox 360\n");
         sb.append("Vulkan Driver: ").append(VulkanDriverManager.describeActive(this, cfg)).append("\n");
         File logFile = new File(userDir(this), "unity.log");
         sb.append("Log file: ").append(logFile.exists() ? (logFile.length() + " bytes") : "none").append("\n\n");

@@ -9,9 +9,13 @@
 #include "sh_rt.h"
 
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 /* ============================================================================
  * Shared window & input state (fed by Android SurfaceView/Touch/Gamepad or host)
@@ -133,9 +137,433 @@ void sh_push_mouse_button(int btn, int pressed)
     push_xev(pressed ? 4 : 5, btn, g_mouse_x, g_mouse_y, 0);
 }
 
+/* ============================================================================
+ * Virtual Linux evdev Xbox 360 Gamepad + libudev hotplug shim
+ * Exposes /dev/input/event99 ("Microsoft X-Box 360 pad", 045e:028e) to Unity
+ * 2020.3's SDL2 joystick backend -> InControl.Xbox360LinuxProfile natively.
+ * ============================================================================ */
+#define SH_EVDEV_PATH    "/dev/input/event99"
+#define SH_EVDEV_SYSPATH "/sys/devices/virtual/input/input99/event99"
+#define SH_EVDEV_DEVNUM  ((uint64_t)((13u << 8) | 99u))
+
+#define SH_EV_SYN 0x00
+#define SH_EV_KEY 0x01
+#define SH_EV_ABS 0x03
+
+#define SH_ABS_X     0x00
+#define SH_ABS_Y     0x01
+#define SH_ABS_Z     0x02
+#define SH_ABS_RX    0x03
+#define SH_ABS_RY    0x04
+#define SH_ABS_RZ    0x05
+#define SH_ABS_HAT0X 0x10
+#define SH_ABS_HAT0Y 0x11
+
+/* Standard Linux xpad Xbox 360 button codes (indices 0..10) */
+static const uint16_t g_pad_btn_codes[11] = {
+    0x130, /* 0: BTN_SOUTH  (A)     */
+    0x131, /* 1: BTN_EAST   (B)     */
+    0x133, /* 2: BTN_NORTH  (X)     */
+    0x134, /* 3: BTN_WEST   (Y)     */
+    0x136, /* 4: BTN_TL     (LB)    */
+    0x137, /* 5: BTN_TR     (RB)    */
+    0x13a, /* 6: BTN_SELECT (Back)  */
+    0x13b, /* 7: BTN_START  (Start) */
+    0x13c, /* 8: BTN_MODE   (Guide) */
+    0x13d, /* 9: BTN_THUMBL (LS)    */
+    0x13e, /* 10: BTN_THUMBR (RS)   */
+};
+
+typedef struct {
+    int64_t  tv_sec;
+    int64_t  tv_usec;
+    uint16_t type;
+    uint16_t code;
+    int32_t  value;
+} ShInputEvent;
+_Static_assert(sizeof(ShInputEvent) == 24, "ShInputEvent must be 24 bytes");
+
+typedef struct {
+    uint16_t bustype;
+    uint16_t vendor;
+    uint16_t product;
+    uint16_t version;
+} ShInputId;
+_Static_assert(sizeof(ShInputId) == 8, "ShInputId must be 8 bytes");
+
+typedef struct {
+    int32_t value;
+    int32_t minimum;
+    int32_t maximum;
+    int32_t fuzz;
+    int32_t flat;
+    int32_t resolution;
+} ShInputAbsInfo;
+_Static_assert(sizeof(ShInputAbsInfo) == 24, "ShInputAbsInfo must be 24 bytes");
+
+#define SH_EVDEV_MAX_FDS 8
+typedef struct {
+    int rfd;
+    int wfd;
+} ShEvdevPipe;
+
+static pthread_mutex_t g_pad_mu = PTHREAD_MUTEX_INITIALIZER;
+static int             g_pad_connected = 0;
+static uint32_t        g_pad_buttons = 0; /* bits 0..10 buttons, 11..14 dpad U/D/L/R */
+static int32_t         g_pad_axes[8] = { 0, 0, 0, 0, 0, 0, 0, 0 }; /* LX,LY,LT,RX,RY,RT,HX,HY */
+static ShEvdevPipe     g_evdev_fds[SH_EVDEV_MAX_FDS] = {
+    {-1,-1}, {-1,-1}, {-1,-1}, {-1,-1}, {-1,-1}, {-1,-1}, {-1,-1}, {-1,-1}
+};
+
+/* udev netlink monitor pipe for hotplug add/remove notifications */
+static int g_udev_pipe[2] = { -1, -1 };
+static int g_udev_events[16]; /* +1 = add, -1 = remove */
+static int g_udev_ev_head = 0, g_udev_ev_tail = 0;
+
+static void udev_pipe_ensure_locked(void)
+{
+    if (g_udev_pipe[0] >= 0) return;
+    if (pipe(g_udev_pipe) == 0) {
+        fcntl(g_udev_pipe[0], F_SETFL, O_NONBLOCK);
+        fcntl(g_udev_pipe[1], F_SETFL, O_NONBLOCK);
+        fcntl(g_udev_pipe[0], F_SETFD, FD_CLOEXEC);
+        fcntl(g_udev_pipe[1], F_SETFD, FD_CLOEXEC);
+    }
+}
+
+static void udev_notify_locked(int action)
+{
+    if (g_udev_pipe[1] < 0) return;
+    int next = (g_udev_ev_tail + 1) % 16;
+    if (next != g_udev_ev_head) {
+        g_udev_events[g_udev_ev_tail] = action;
+        g_udev_ev_tail = next;
+        char b = (action > 0) ? '+' : '-';
+        ssize_t wr = write(g_udev_pipe[1], &b, 1);
+        (void)wr;
+    }
+}
+
+static void evdev_emit_batch_locked(const ShInputEvent *evs, int count)
+{
+    if (count <= 0) return;
+    size_t bytes = (size_t)count * sizeof(ShInputEvent);
+    for (int i = 0; i < SH_EVDEV_MAX_FDS; i++) {
+        if (g_evdev_fds[i].wfd >= 0) {
+            ssize_t wr = write(g_evdev_fds[i].wfd, evs, bytes);
+            (void)wr;
+        }
+    }
+}
+
+static int32_t clamp_stick(float v)
+{
+    if (v > 1.0f) v = 1.0f;
+    if (v < -1.0f) v = -1.0f;
+    int32_t s = (int32_t)(v * 32767.0f);
+    if (s > 32767) s = 32767;
+    if (s < -32768) s = -32768;
+    return s;
+}
+
+static int32_t clamp_trigger(float v)
+{
+    if (v < 0.0f) v = 0.0f;
+    if (v > 1.0f) v = 1.0f;
+    int32_t t = (int32_t)(v * 255.0f + 0.5f);
+    if (t > 255) t = 255;
+    if (t < 0) t = 0;
+    return t;
+}
+
+void sh_set_pad_connected(int connected)
+{
+    int want = connected ? 1 : 0;
+    pthread_mutex_lock(&g_pad_mu);
+    if (g_pad_connected != want) {
+        g_pad_connected = want;
+        if (!want) {
+            g_pad_buttons = 0;
+            memset(g_pad_axes, 0, sizeof(g_pad_axes));
+        }
+        sh_log("[PAD] virtual Xbox 360 evdev gamepad %s (%s)",
+               want ? "CONNECTED" : "DISCONNECTED", SH_EVDEV_PATH);
+        udev_notify_locked(want ? 1 : -1);
+    }
+    pthread_mutex_unlock(&g_pad_mu);
+}
+
 void sh_set_pad_state(uint32_t buttons, float lx, float ly, float rx, float ry, float lt, float rt)
 {
-    (void)buttons; (void)lx; (void)ly; (void)rx; (void)ry; (void)lt; (void)rt;
+    pthread_mutex_lock(&g_pad_mu);
+    if (!g_pad_connected) {
+        g_pad_connected = 1;
+        sh_log("[PAD] virtual Xbox 360 evdev gamepad auto-connected on input (%s)", SH_EVDEV_PATH);
+        udev_notify_locked(1);
+    }
+
+    int32_t new_axes[8];
+    new_axes[0] = clamp_stick(lx);
+    new_axes[1] = clamp_stick(ly);
+    new_axes[2] = clamp_trigger(lt);
+    new_axes[3] = clamp_stick(rx);
+    new_axes[4] = clamp_stick(ry);
+    new_axes[5] = clamp_trigger(rt);
+    new_axes[6] = ((buttons & (1u << 14)) ? 1 : 0) - ((buttons & (1u << 13)) ? 1 : 0);
+    new_axes[7] = ((buttons & (1u << 12)) ? 1 : 0) - ((buttons & (1u << 11)) ? 1 : 0);
+
+    static const uint16_t abs_codes[8] = {
+        SH_ABS_X, SH_ABS_Y, SH_ABS_Z, SH_ABS_RX, SH_ABS_RY, SH_ABS_RZ, SH_ABS_HAT0X, SH_ABS_HAT0Y
+    };
+
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    int64_t sec = (int64_t)ts.tv_sec;
+    int64_t usec = (int64_t)(ts.tv_nsec / 1000);
+
+    ShInputEvent batch[24];
+    int n = 0;
+
+    uint32_t diff_btn = (g_pad_buttons ^ buttons) & 0x7FFu;
+    for (int i = 0; i < 11; i++) {
+        if (diff_btn & (1u << i)) {
+            batch[n].tv_sec = sec;
+            batch[n].tv_usec = usec;
+            batch[n].type = SH_EV_KEY;
+            batch[n].code = g_pad_btn_codes[i];
+            batch[n].value = (buttons & (1u << i)) ? 1 : 0;
+            n++;
+        }
+    }
+    for (int i = 0; i < 8; i++) {
+        if (new_axes[i] != g_pad_axes[i]) {
+            batch[n].tv_sec = sec;
+            batch[n].tv_usec = usec;
+            batch[n].type = SH_EV_ABS;
+            batch[n].code = abs_codes[i];
+            batch[n].value = new_axes[i];
+            n++;
+        }
+    }
+
+    g_pad_buttons = buttons;
+    memcpy(g_pad_axes, new_axes, sizeof(g_pad_axes));
+
+    if (n > 0) {
+        batch[n].tv_sec = sec;
+        batch[n].tv_usec = usec;
+        batch[n].type = SH_EV_SYN;
+        batch[n].code = 0;
+        batch[n].value = 0;
+        n++;
+        evdev_emit_batch_locked(batch, n);
+    }
+    pthread_mutex_unlock(&g_pad_mu);
+}
+
+int sh_evdev_is_path(const char *path)
+{
+    if (!path) return 0;
+    return strcmp(path, SH_EVDEV_PATH) == 0;
+}
+
+int sh_evdev_is_fd(int fd)
+{
+    if (fd < 0) return 0;
+    int found = 0;
+    pthread_mutex_lock(&g_pad_mu);
+    for (int i = 0; i < SH_EVDEV_MAX_FDS; i++) {
+        if (g_evdev_fds[i].rfd == fd) { found = 1; break; }
+    }
+    pthread_mutex_unlock(&g_pad_mu);
+    return found;
+}
+
+void sh_evdev_fill_stat(void *x64_stat_dst)
+{
+    uint8_t *x = (uint8_t *)x64_stat_dst;
+    memset(x, 0, 144);
+    *(uint64_t *)(x + 0)  = 6;                  /* st_dev */
+    *(uint64_t *)(x + 8)  = 99099;              /* st_ino */
+    *(uint64_t *)(x + 16) = 1;                  /* st_nlink */
+    *(uint32_t *)(x + 24) = S_IFCHR | 0666;     /* st_mode */
+    *(uint64_t *)(x + 40) = SH_EVDEV_DEVNUM;    /* st_rdev = makedev(13, 99) */
+    *(int64_t  *)(x + 56) = 4096;               /* st_blksize */
+}
+
+int sh_evdev_open(void)
+{
+    pthread_mutex_lock(&g_pad_mu);
+    if (!g_pad_connected) {
+        pthread_mutex_unlock(&g_pad_mu);
+        errno = ENOENT;
+        return -1;
+    }
+    int slot = -1;
+    for (int i = 0; i < SH_EVDEV_MAX_FDS; i++) {
+        if (g_evdev_fds[i].rfd < 0) { slot = i; break; }
+    }
+    if (slot < 0) {
+        pthread_mutex_unlock(&g_pad_mu);
+        errno = EMFILE;
+        return -1;
+    }
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        pthread_mutex_unlock(&g_pad_mu);
+        return -1;
+    }
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    fcntl(pfd[1], F_SETFL, O_NONBLOCK);
+    fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+    fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+    g_evdev_fds[slot].rfd = pfd[0];
+    g_evdev_fds[slot].wfd = pfd[1];
+    pthread_mutex_unlock(&g_pad_mu);
+    sh_log("[PAD] guest opened %s -> virtual evdev fd=%d", SH_EVDEV_PATH, pfd[0]);
+    return pfd[0];
+}
+
+int sh_evdev_close(int fd)
+{
+    int rfd = -1, wfd = -1;
+    pthread_mutex_lock(&g_pad_mu);
+    for (int i = 0; i < SH_EVDEV_MAX_FDS; i++) {
+        if (g_evdev_fds[i].rfd == fd) {
+            rfd = g_evdev_fds[i].rfd;
+            wfd = g_evdev_fds[i].wfd;
+            g_evdev_fds[i].rfd = -1;
+            g_evdev_fds[i].wfd = -1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_pad_mu);
+    if (wfd >= 0) close(wfd);
+    if (rfd >= 0) return close(rfd);
+    return close(fd);
+}
+
+static void evdev_set_bit(uint8_t *buf, size_t len, unsigned bit)
+{
+    size_t byte = bit >> 3;
+    if (byte < len) buf[byte] |= (uint8_t)(1u << (bit & 7u));
+}
+
+int sh_evdev_ioctl(int fd, unsigned long req, void *arg)
+{
+    (void)fd;
+    unsigned type = (unsigned)((req >> 8) & 0xffu);
+    unsigned nr   = (unsigned)(req & 0xffu);
+    size_t   len  = (size_t)((req >> 16) & 0x3fffu);
+
+    if (type != 'E') {
+        errno = ENOTTY;
+        return -1;
+    }
+
+    if (nr == 0x01) { /* EVIOCGVERSION */
+        if (arg) *(int32_t *)arg = 0x010001;
+        return 0;
+    }
+    if (nr == 0x02) { /* EVIOCGID */
+        if (arg) {
+            ShInputId id = { 0x0003 /* BUS_USB */, 0x045e, 0x028e, 0x0110 };
+            memcpy(arg, &id, sizeof(id));
+        }
+        return 0;
+    }
+    if (nr == 0x06) { /* EVIOCGNAME */
+        static const char name[] = "Microsoft X-Box 360 pad";
+        size_t n = sizeof(name);
+        if (len < n) n = len;
+        if (arg && n > 0) { memcpy(arg, name, n); ((char *)arg)[n - 1] = '\0'; }
+        return (int)n;
+    }
+    if (nr == 0x07) { /* EVIOCGPHYS */
+        static const char phys[] = "usb-android-0/input0";
+        size_t n = sizeof(phys);
+        if (len < n) n = len;
+        if (arg && n > 0) { memcpy(arg, phys, n); ((char *)arg)[n - 1] = '\0'; }
+        return (int)n;
+    }
+    if (nr == 0x08) { /* EVIOCGUNIQ */
+        static const char uniq[] = "00000001";
+        size_t n = sizeof(uniq);
+        if (len < n) n = len;
+        if (arg && n > 0) { memcpy(arg, uniq, n); ((char *)arg)[n - 1] = '\0'; }
+        return (int)n;
+    }
+    if (nr == 0x09) { /* EVIOCGPROP */
+        if (arg && len > 0) memset(arg, 0, len);
+        return (int)len;
+    }
+    if (nr == 0x18) { /* EVIOCGKEY */
+        if (arg && len > 0) {
+            memset(arg, 0, len);
+            pthread_mutex_lock(&g_pad_mu);
+            uint32_t btns = g_pad_buttons;
+            pthread_mutex_unlock(&g_pad_mu);
+            for (int i = 0; i < 11; i++) {
+                if (btns & (1u << i)) evdev_set_bit((uint8_t *)arg, len, g_pad_btn_codes[i]);
+            }
+        }
+        return (int)len;
+    }
+    if (nr >= 0x20 && nr < 0x40) { /* EVIOCGBIT(ev, len) */
+        unsigned ev = nr - 0x20u;
+        if (arg && len > 0) {
+            uint8_t *b = (uint8_t *)arg;
+            memset(b, 0, len);
+            if (ev == 0) {
+                evdev_set_bit(b, len, SH_EV_SYN);
+                evdev_set_bit(b, len, SH_EV_KEY);
+                evdev_set_bit(b, len, SH_EV_ABS);
+            } else if (ev == SH_EV_KEY) {
+                for (int i = 0; i < 11; i++) evdev_set_bit(b, len, g_pad_btn_codes[i]);
+            } else if (ev == SH_EV_ABS) {
+                evdev_set_bit(b, len, SH_ABS_X);
+                evdev_set_bit(b, len, SH_ABS_Y);
+                evdev_set_bit(b, len, SH_ABS_Z);
+                evdev_set_bit(b, len, SH_ABS_RX);
+                evdev_set_bit(b, len, SH_ABS_RY);
+                evdev_set_bit(b, len, SH_ABS_RZ);
+                evdev_set_bit(b, len, SH_ABS_HAT0X);
+                evdev_set_bit(b, len, SH_ABS_HAT0Y);
+            }
+        }
+        return (int)len;
+    }
+    if (nr >= 0x40 && nr < 0x80) { /* EVIOCGABS(abs) */
+        unsigned abs = nr - 0x40u;
+        if (arg) {
+            ShInputAbsInfo info;
+            memset(&info, 0, sizeof(info));
+            pthread_mutex_lock(&g_pad_mu);
+            switch (abs) {
+                case SH_ABS_X:  info.value = g_pad_axes[0]; info.minimum = -32768; info.maximum = 32767; info.fuzz = 16; info.flat = 128; break;
+                case SH_ABS_Y:  info.value = g_pad_axes[1]; info.minimum = -32768; info.maximum = 32767; info.fuzz = 16; info.flat = 128; break;
+                case SH_ABS_Z:  info.value = g_pad_axes[2]; info.minimum = 0;      info.maximum = 255;   break;
+                case SH_ABS_RX: info.value = g_pad_axes[3]; info.minimum = -32768; info.maximum = 32767; info.fuzz = 16; info.flat = 128; break;
+                case SH_ABS_RY: info.value = g_pad_axes[4]; info.minimum = -32768; info.maximum = 32767; info.fuzz = 16; info.flat = 128; break;
+                case SH_ABS_RZ: info.value = g_pad_axes[5]; info.minimum = 0;      info.maximum = 255;   break;
+                case SH_ABS_HAT0X: info.value = g_pad_axes[6]; info.minimum = -1;  info.maximum = 1;     break;
+                case SH_ABS_HAT0Y: info.value = g_pad_axes[7]; info.minimum = -1;  info.maximum = 1;     break;
+                default: break;
+            }
+            pthread_mutex_unlock(&g_pad_mu);
+            memcpy(arg, &info, sizeof(info));
+        }
+        return 0;
+    }
+    if (nr == 0x84) { /* EVIOCGEFFECTS */
+        if (arg) *(int32_t *)arg = 0;
+        return 0;
+    }
+    if (nr == 0x90 || nr == 0xa0) { /* EVIOCGRAB / EVIOCSCLOCKID */
+        return 0;
+    }
+    errno = ENOTTY;
+    return -1;
 }
 
 /* ============================================================================
@@ -1223,9 +1651,259 @@ uint64_t sh_x11_dlsym(const char *name)
     return sh_register_thunk(name, shim_XRet0);
 }
 
+/* ============================================================================
+ * Clean-room libudev shim for SDL2 Linux joystick enumeration & hotplug
+ * ============================================================================ */
+typedef struct {
+    int match_input;
+    int scanned;
+} FakeUdevEnum;
+
+typedef struct {
+    const char *action; /* "add" or "remove" */
+} FakeUdevDev;
+
+static uint8_t g_fake_udev_ctx = 1;
+static uint8_t g_fake_udev_mon = 1;
+static uint8_t g_fake_udev_entry = 1;
+
+static int32_t shim_udev_new(SeCpu *c)
+{
+    (void)c;
+    return sh_ret(c, (uint64_t)(uintptr_t)&g_fake_udev_ctx);
+}
+
+static int32_t shim_udev_unref(SeCpu *c)
+{
+    (void)c;
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_enumerate_new(SeCpu *c)
+{
+    FakeUdevEnum *e = (FakeUdevEnum *)calloc(1, sizeof(FakeUdevEnum));
+    if (e) e->match_input = 1;
+    return sh_ret(c, (uint64_t)(uintptr_t)e);
+}
+
+static int32_t shim_udev_enumerate_unref(SeCpu *c)
+{
+    FakeUdevEnum *e = (FakeUdevEnum *)(uintptr_t)ARG0(c);
+    if (e) free(e);
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_enumerate_add_match_subsystem(SeCpu *c)
+{
+    FakeUdevEnum *e = (FakeUdevEnum *)(uintptr_t)ARG0(c);
+    const char *sub = (const char *)(uintptr_t)ARG1(c);
+    if (e && sub && strcmp(sub, "input") != 0) e->match_input = 0;
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_enumerate_add_match_property(SeCpu *c)
+{
+    FakeUdevEnum *e = (FakeUdevEnum *)(uintptr_t)ARG0(c);
+    const char *prop = (const char *)(uintptr_t)ARG1(c);
+    if (e && prop) {
+        if (strcmp(prop, "ID_INPUT_JOYSTICK") != 0 && strcmp(prop, "ID_INPUT") != 0) {
+            e->match_input = 0;
+        }
+    }
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_enumerate_scan_devices(SeCpu *c)
+{
+    FakeUdevEnum *e = (FakeUdevEnum *)(uintptr_t)ARG0(c);
+    if (e) e->scanned = 1;
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_enumerate_get_list_entry(SeCpu *c)
+{
+    FakeUdevEnum *e = (FakeUdevEnum *)(uintptr_t)ARG0(c);
+    int present = 0;
+    pthread_mutex_lock(&g_pad_mu);
+    present = g_pad_connected;
+    /* Clear any queued initial "add" event if we are reporting it in the scan now */
+    if (present && e && e->match_input) {
+        while (g_udev_ev_head != g_udev_ev_tail && g_udev_events[g_udev_ev_head] > 0) {
+            g_udev_ev_head = (g_udev_ev_head + 1) % 16;
+            if (g_udev_pipe[0] >= 0) { char b; ssize_t rd = read(g_udev_pipe[0], &b, 1); (void)rd; }
+        }
+    }
+    pthread_mutex_unlock(&g_pad_mu);
+    if (e && e->match_input && present) {
+        return sh_ret(c, (uint64_t)(uintptr_t)&g_fake_udev_entry);
+    }
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_list_entry_get_name(SeCpu *c)
+{
+    if (ARG0(c) == (uint64_t)(uintptr_t)&g_fake_udev_entry) {
+        return sh_ret(c, (uint64_t)(uintptr_t)SH_EVDEV_SYSPATH);
+    }
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_list_entry_get_next(SeCpu *c)
+{
+    (void)c;
+    return sh_ret(c, 0);
+}
+
+static FakeUdevDev *alloc_fake_udev_dev(const char *action)
+{
+    FakeUdevDev *d = (FakeUdevDev *)calloc(1, sizeof(FakeUdevDev));
+    if (d) d->action = action;
+    return d;
+}
+
+static int32_t shim_udev_device_new_from_syspath(SeCpu *c)
+{
+    const char *path = (const char *)(uintptr_t)ARG1(c);
+    if (path && strcmp(path, SH_EVDEV_SYSPATH) == 0) {
+        return sh_ret(c, (uint64_t)(uintptr_t)alloc_fake_udev_dev("add"));
+    }
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_device_new_from_devnum(SeCpu *c)
+{
+    char type = (char)ARG1(c);
+    uint64_t devnum = ARG2(c);
+    pthread_mutex_lock(&g_pad_mu);
+    int present = g_pad_connected;
+    pthread_mutex_unlock(&g_pad_mu);
+    if (present && type == 'c' && devnum == SH_EVDEV_DEVNUM) {
+        return sh_ret(c, (uint64_t)(uintptr_t)alloc_fake_udev_dev("add"));
+    }
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_device_unref(SeCpu *c)
+{
+    FakeUdevDev *d = (FakeUdevDev *)(uintptr_t)ARG0(c);
+    if (d) free(d);
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_device_get_devnode(SeCpu *c)
+{
+    if (!ARG0(c)) return sh_ret(c, 0);
+    return sh_ret(c, (uint64_t)(uintptr_t)SH_EVDEV_PATH);
+}
+
+static int32_t shim_udev_device_get_subsystem(SeCpu *c)
+{
+    static const char sub[] = "input";
+    if (!ARG0(c)) return sh_ret(c, 0);
+    return sh_ret(c, (uint64_t)(uintptr_t)sub);
+}
+
+static int32_t shim_udev_device_get_action(SeCpu *c)
+{
+    FakeUdevDev *d = (FakeUdevDev *)(uintptr_t)ARG0(c);
+    return sh_ret(c, (uint64_t)(uintptr_t)(d && d->action ? d->action : "add"));
+}
+
+static int32_t shim_udev_device_get_devnum(SeCpu *c)
+{
+    if (!ARG0(c)) return sh_ret(c, 0);
+    return sh_ret(c, SH_EVDEV_DEVNUM);
+}
+
+static int32_t shim_udev_device_get_property_value(SeCpu *c)
+{
+    const char *key = (const char *)(uintptr_t)ARG1(c);
+    if (!ARG0(c) || !key) return sh_ret(c, 0);
+    if (strcmp(key, "ID_INPUT_JOYSTICK") == 0) return sh_ret(c, (uint64_t)(uintptr_t)"1");
+    if (strcmp(key, "ID_INPUT") == 0)          return sh_ret(c, (uint64_t)(uintptr_t)"1");
+    if (strcmp(key, "ID_VENDOR_ID") == 0)      return sh_ret(c, (uint64_t)(uintptr_t)"045e");
+    if (strcmp(key, "ID_MODEL_ID") == 0)       return sh_ret(c, (uint64_t)(uintptr_t)"028e");
+    if (strcmp(key, "ID_BUS") == 0)            return sh_ret(c, (uint64_t)(uintptr_t)"usb");
+    if (strcmp(key, "DEVNAME") == 0)           return sh_ret(c, (uint64_t)(uintptr_t)SH_EVDEV_PATH);
+    if (strcmp(key, "SUBSYSTEM") == 0)         return sh_ret(c, (uint64_t)(uintptr_t)"input");
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_device_get_sysattr_value(SeCpu *c)
+{
+    const char *attr = (const char *)(uintptr_t)ARG1(c);
+    if (!ARG0(c) || !attr) return sh_ret(c, 0);
+    if (strcmp(attr, "name") == 0)       return sh_ret(c, (uint64_t)(uintptr_t)"Microsoft X-Box 360 pad");
+    if (strcmp(attr, "id/vendor") == 0)  return sh_ret(c, (uint64_t)(uintptr_t)"045e");
+    if (strcmp(attr, "id/product") == 0) return sh_ret(c, (uint64_t)(uintptr_t)"028e");
+    if (strcmp(attr, "id/bustype") == 0) return sh_ret(c, (uint64_t)(uintptr_t)"0003");
+    if (strcmp(attr, "id/version") == 0) return sh_ret(c, (uint64_t)(uintptr_t)"0110");
+    return sh_ret(c, 0);
+}
+
+static int32_t shim_udev_monitor_new_from_netlink(SeCpu *c)
+{
+    (void)c;
+    pthread_mutex_lock(&g_pad_mu);
+    udev_pipe_ensure_locked();
+    pthread_mutex_unlock(&g_pad_mu);
+    return sh_ret(c, (uint64_t)(uintptr_t)&g_fake_udev_mon);
+}
+
+static int32_t shim_udev_monitor_get_fd(SeCpu *c)
+{
+    (void)c;
+    pthread_mutex_lock(&g_pad_mu);
+    udev_pipe_ensure_locked();
+    int fd = g_udev_pipe[0];
+    pthread_mutex_unlock(&g_pad_mu);
+    return sh_ret(c, (uint64_t)(int64_t)fd);
+}
+
+static int32_t shim_udev_monitor_receive_device(SeCpu *c)
+{
+    (void)c;
+    int action = 0;
+    pthread_mutex_lock(&g_pad_mu);
+    if (g_udev_pipe[0] >= 0) {
+        char b;
+        ssize_t rd = read(g_udev_pipe[0], &b, 1);
+        (void)rd;
+    }
+    if (g_udev_ev_head != g_udev_ev_tail) {
+        action = g_udev_events[g_udev_ev_head];
+        g_udev_ev_head = (g_udev_ev_head + 1) % 16;
+    }
+    pthread_mutex_unlock(&g_pad_mu);
+    if (action == 0) return sh_ret(c, 0);
+    return sh_ret(c, (uint64_t)(uintptr_t)alloc_fake_udev_dev(action > 0 ? "add" : "remove"));
+}
+
 uint64_t sh_udev_dlsym(const char *name)
 {
     if (!name) return 0;
+    if (strcmp(name, "udev_new") == 0) return sh_register_thunk(name, shim_udev_new);
+    if (strcmp(name, "udev_unref") == 0) return sh_register_thunk(name, shim_udev_unref);
+    if (strcmp(name, "udev_enumerate_new") == 0) return sh_register_thunk(name, shim_udev_enumerate_new);
+    if (strcmp(name, "udev_enumerate_unref") == 0) return sh_register_thunk(name, shim_udev_enumerate_unref);
+    if (strcmp(name, "udev_enumerate_add_match_subsystem") == 0) return sh_register_thunk(name, shim_udev_enumerate_add_match_subsystem);
+    if (strcmp(name, "udev_enumerate_add_match_property") == 0) return sh_register_thunk(name, shim_udev_enumerate_add_match_property);
+    if (strcmp(name, "udev_enumerate_scan_devices") == 0) return sh_register_thunk(name, shim_udev_enumerate_scan_devices);
+    if (strcmp(name, "udev_enumerate_get_list_entry") == 0) return sh_register_thunk(name, shim_udev_enumerate_get_list_entry);
+    if (strcmp(name, "udev_list_entry_get_name") == 0) return sh_register_thunk(name, shim_udev_list_entry_get_name);
+    if (strcmp(name, "udev_list_entry_get_next") == 0) return sh_register_thunk(name, shim_udev_list_entry_get_next);
+    if (strcmp(name, "udev_device_new_from_syspath") == 0) return sh_register_thunk(name, shim_udev_device_new_from_syspath);
+    if (strcmp(name, "udev_device_new_from_devnum") == 0) return sh_register_thunk(name, shim_udev_device_new_from_devnum);
+    if (strcmp(name, "udev_device_unref") == 0) return sh_register_thunk(name, shim_udev_device_unref);
+    if (strcmp(name, "udev_device_get_devnode") == 0) return sh_register_thunk(name, shim_udev_device_get_devnode);
+    if (strcmp(name, "udev_device_get_subsystem") == 0) return sh_register_thunk(name, shim_udev_device_get_subsystem);
+    if (strcmp(name, "udev_device_get_action") == 0) return sh_register_thunk(name, shim_udev_device_get_action);
+    if (strcmp(name, "udev_device_get_devnum") == 0) return sh_register_thunk(name, shim_udev_device_get_devnum);
+    if (strcmp(name, "udev_device_get_property_value") == 0) return sh_register_thunk(name, shim_udev_device_get_property_value);
+    if (strcmp(name, "udev_device_get_sysattr_value") == 0) return sh_register_thunk(name, shim_udev_device_get_sysattr_value);
+    if (strcmp(name, "udev_monitor_new_from_netlink") == 0) return sh_register_thunk(name, shim_udev_monitor_new_from_netlink);
+    if (strcmp(name, "udev_monitor_get_fd") == 0) return sh_register_thunk(name, shim_udev_monitor_get_fd);
+    if (strcmp(name, "udev_monitor_receive_device") == 0) return sh_register_thunk(name, shim_udev_monitor_receive_device);
     return sh_register_thunk(name, shim_XRet0);
 }
 
