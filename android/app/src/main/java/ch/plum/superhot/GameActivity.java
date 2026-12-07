@@ -21,6 +21,8 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.Locale;
 
 /**
@@ -221,6 +223,45 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, In
         }
     }
 
+    static boolean hasBundledAot(Context ctx) {
+        try {
+            String[] list = ctx.getAssets().list("aot");
+            if (list != null) {
+                for (String f : list) {
+                    if (f != null && f.endsWith(".bin")) return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    static void seedBundledAotCache(Context ctx, File cacheDir) {
+        if (ctx == null || cacheDir == null) return;
+        try {
+            String[] list = ctx.getAssets().list("aot");
+            if (list == null || list.length == 0) return;
+            if (!cacheDir.exists()) cacheDir.mkdirs();
+            byte[] buf = new byte[262144];
+            for (String name : list) {
+                if (name == null || !name.endsWith(".bin")) continue;
+                File out = new File(cacheDir, name);
+                long assetLen = -1;
+                try (android.content.res.AssetFileDescriptor afd = ctx.getAssets().openFd("aot/" + name)) {
+                    assetLen = afd.getLength();
+                } catch (Throwable ignored) {}
+                if (out.exists() && assetLen > 0 && out.length() >= assetLen) continue;
+                File tmp = new File(cacheDir, name + ".tmp");
+                try (InputStream is = ctx.getAssets().open("aot/" + name);
+                     FileOutputStream fos = new FileOutputStream(tmp)) {
+                    int n;
+                    while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                }
+                if (out.exists()) out.delete();
+                tmp.renameTo(out);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     @Override public void surfaceCreated(SurfaceHolder holder) {
         nativeSetSurface(holder.getSurface(), renderW, renderH);
         if (!started) {
@@ -229,6 +270,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, In
             File gd = Launcher.gameDir(this);
             File ud = Launcher.userDir(this);
             ud.mkdirs();
+            seedBundledAotCache(this, new File(ud, "jit_cache"));
             VulkanDriverManager.Config vkCfg = VulkanDriverManager.load(this, Launcher.PREFS);
             nativeConfigureVulkanDriver(vkCfg.mode, vkCfg.dir, vkCfg.lib, vkCfg.name,
                     VulkanDriverManager.tempDir(this).getAbsolutePath());

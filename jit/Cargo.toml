@@ -7,7 +7,11 @@ description = "Clean-room on-device x86-64 to ARM64/x86-64 ELF JIT backend for S
 
 [lib]
 name = "shjit"
-crate-type = ["staticlib"]
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "aot_compile"
+path = "src/bin/aot_compile.rs"
 
 [dependencies]
 iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "instr_info", "intel"] }

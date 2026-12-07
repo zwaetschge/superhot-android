@@ -3,6 +3,7 @@
     <string name="app_name">SUPERHOT</string>
     <string name="launcher_title">SUPERHOT</string>
     <string name="launcher_subtitle">Android Clean-Room Lazy-JIT Port v%1$s (Vulkan + Natives Mono)</string>
+    <string name="launcher_subtitle_aot">Android ARM64 AOT + Lazy-JIT-Fallback v%1$s (Vulkan + Natives Mono)</string>
 
     <string name="btn_play">SPIELEN</string>
     <string name="btn_pick_folder">Spielordner importieren…</string>

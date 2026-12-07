@@ -1,16 +1,77 @@
 #!/usr/bin/env bash
-# Reproducible clean-room Lazy JIT Android APK build for SUPERHOT (arm64-v8a).
-# Contains ZERO copyrighted game files; compiles Cranelift ARM64 JIT + native ARM64 Unity Mono + runtime + APK.
+# Reproducible Dual-Mode Android APK build for SUPERHOT (arm64-v8a):
+#   Clean-Room Lazy JIT APK (default, zero game files needed):
+#     ./build.sh --lazy
+#   Self-Build ARM64 AOT APK (with automatic Lazy-JIT fallback, from your own Linux PC copy):
+#     ./build.sh --aot "/path/to/SUPERHOT"
+#     ./build.sh "/path/to/SUPERHOT"
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 VERSION="${SH_VERSION:-0.1.2}"
 IMAGE="${SH_BUILD_IMAGE:-fc2-build:1}"
-MONO_IMAGE="${SH_MONO_IMAGE:-tf-build:1}"
+MONO_IMAGE="${SH_MONO_IMAGE:-$IMAGE}"
+
+MODE="lazy"
+GAME_DIR=""
+EXTRA_AOT_ARGS=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --lazy)
+            MODE="lazy"; shift ;;
+        --aot)
+            MODE="aot"; GAME_DIR="${2:-}"; shift 2 ;;
+        --limit)
+            EXTRA_AOT_ARGS+=("--limit" "${2:-}"); shift 2 ;;
+        -h|--help)
+            cat <<'EOF'
+Usage:
+  ./build.sh [--lazy]                   Build Clean-Room Lazy JIT APK (no PC files needed)
+  ./build.sh --aot "/path/to/SUPERHOT"  Self-Build ARM64 AOT APK (with Lazy-JIT fallback)
+  ./build.sh "/path/to/SUPERHOT"        Shorthand for --aot
+EOF
+            exit 0 ;;
+        *)
+            if [[ -z "$GAME_DIR" && ( -d "$1" || -f "$1" ) ]]; then
+                MODE="aot"; GAME_DIR="$1"; shift
+            else
+                echo "Unknown argument: $1" >&2; exit 1
+            fi ;;
+    esac
+done
+
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    IMAGE="superhot-build:1"
+    MONO_IMAGE="$IMAGE"
+    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+        echo "==> Building Docker image $IMAGE (first run only)"
+        docker build -t "$IMAGE" -f "$ROOT/docker/Dockerfile" "$ROOT"
+    fi
+fi
+
+AOT_ASSETS_DIR="$ROOT/android/app/src/main/assets/aot"
+cleanup_aot() { rm -rf "$AOT_ASSETS_DIR"; }
+trap cleanup_aot EXIT
+rm -rf "$AOT_ASSETS_DIR"
 
 echo "==> [1/4] Building Cranelift ARM64 Lazy JIT (libshjit.a)"
 docker run --rm -v "$ROOT:/w" -w /w/jit "$IMAGE" \
-    cargo build --release --target aarch64-linux-android
+    cargo build --release --target aarch64-linux-android --lib
+
+if [[ "$MODE" == "aot" ]]; then
+    if [[ -z "$GAME_DIR" || ! -e "$GAME_DIR" ]]; then
+        echo "ERROR: Pass your local SUPERHOT Linux PC directory (containing UnityPlayer.so)" >&2
+        exit 1
+    fi
+    GAME_ABS="$(cd "$(dirname "$GAME_DIR")" && pwd)/$(basename "$GAME_DIR")"
+    echo "==> [1b/4] Precompiling UnityPlayer.so -> aarch64-linux-android AOT bundle..."
+    mkdir -p "$AOT_ASSETS_DIR"
+    docker run --rm -v "$ROOT:/w" -v "$GAME_ABS:/game:ro" -w /w/jit "$IMAGE" \
+        bash -c '
+            cargo build --release --bin aot_compile &&
+            ./target/release/aot_compile /game /w/android/app/src/main/assets/aot --jobs "${JOBS:-$(nproc)}" "$@"
+        ' -- "${EXTRA_AOT_ARGS[@]}"
+fi
 
 if [ ! -f "$ROOT/build/mono-android/mono/mini/.libs/libmonobdwgc-2.0.a" ]; then
     echo "==> [2/4] Cross-compiling Unity Mono 2020.3 (arm64-v8a)"
@@ -28,7 +89,7 @@ fi
 echo "==> [3/4] Cross-compiling libsuperhot.so (arm64-v8a)"
 docker run --rm -v "$ROOT:/w" -w /w "$IMAGE" bash /w/tools/build_android_so.sh
 
-echo "==> [4/4] Assembling signed Android APK"
+echo "==> [4/4] Assembling signed Android APK (${MODE})"
 python3 "$ROOT/tools/make_icon.py"
 if [ -z "${SH_KEYSTORE:-}" ]; then
     mkdir -p "$ROOT/work"
@@ -65,8 +126,12 @@ BT="$(ls -d /sdk/build-tools/* | sort -V | tail -n 1)"
 '
 
 mkdir -p "$ROOT/out"
-cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" \
-   "$ROOT/out/SUPERHOT-Android-Lazy-${VERSION}.apk"
-(cd "$ROOT/out" && sha256sum "SUPERHOT-Android-Lazy-${VERSION}.apk" > SHA256SUMS.txt)
-ls -lh "$ROOT/out/SUPERHOT-Android-Lazy-${VERSION}.apk"
+if [[ "$MODE" == "aot" ]]; then
+    APK_NAME="SUPERHOT-Android-AOT-${VERSION}.apk"
+else
+    APK_NAME="SUPERHOT-Android-Lazy-${VERSION}.apk"
+fi
+cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" "$ROOT/out/${APK_NAME}"
+(cd "$ROOT/out" && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+ls -lh "$ROOT/out/${APK_NAME}"
 cat "$ROOT/out/SHA256SUMS.txt"

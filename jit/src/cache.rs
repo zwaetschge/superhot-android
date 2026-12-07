@@ -14,11 +14,54 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-const CACHE_MAGIC: &[u8; 8] = b"SHJIT002";
-const CACHE_VERSION: u32 = 2;
-const RECORD_MAGIC: u32 = 0x5245_4331; // "REC1"
+pub const CACHE_MAGIC: &[u8; 8] = b"SHJIT002";
+pub const CACHE_VERSION: u32 = 2;
+pub const RECORD_MAGIC: u32 = 0x5245_4331; // "REC1"
 
 pub const FLAG_EH: u32 = 4;
+
+/// Write a complete ASLR-safe relocatable ARM64 AOT cache file compatible with `open_and_load()`.
+pub fn write_aot_bundle(
+    out_path: &std::path::Path,
+    pe_size: u64,
+    records: &[(u64, u32, CompiledCode)],
+) -> std::io::Result<u64> {
+    use std::io::BufWriter;
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = out_path.with_extension("bin.tmp");
+    let file = File::create(&tmp)?;
+    let mut w = BufWriter::with_capacity(4 * 1024 * 1024, file);
+    let mut hdr = [0u8; 24];
+    hdr[0..8].copy_from_slice(CACHE_MAGIC);
+    hdr[8..12].copy_from_slice(&CACHE_VERSION.to_le_bytes());
+    hdr[12..16].copy_from_slice(&(HELPER_COUNT as u32).to_le_bytes());
+    hdr[16..24].copy_from_slice(&pe_size.to_le_bytes());
+    w.write_all(&hdr)?;
+    let mut total = 24u64;
+    for (va, flags, compiled) in records {
+        let mut rh = [0u8; 24];
+        rh[0..4].copy_from_slice(&RECORD_MAGIC.to_le_bytes());
+        rh[4..12].copy_from_slice(&va.to_le_bytes());
+        rh[12..16].copy_from_slice(&flags.to_le_bytes());
+        rh[16..20].copy_from_slice(&(compiled.bytes.len() as u32).to_le_bytes());
+        rh[20..24].copy_from_slice(&(compiled.relocs.len() as u32).to_le_bytes());
+        w.write_all(&rh)?;
+        for &(off, id) in &compiled.relocs {
+            let mut rb = [0u8; 8];
+            rb[0..4].copy_from_slice(&off.to_le_bytes());
+            rb[4..6].copy_from_slice(&id.to_le_bytes());
+            w.write_all(&rb)?;
+        }
+        w.write_all(&compiled.bytes)?;
+        total += 24 + (compiled.relocs.len() as u64) * 8 + (compiled.bytes.len() as u64);
+    }
+    w.flush()?;
+    drop(w);
+    fs::rename(&tmp, out_path)?;
+    Ok(total)
+}
 
 pub struct DiskCache {
     path: PathBuf,

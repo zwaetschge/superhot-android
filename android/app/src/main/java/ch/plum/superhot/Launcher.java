@@ -101,7 +101,8 @@ public class Launcher extends Activity {
         col.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(getString(R.string.launcher_subtitle, BuildConfig.VERSION_NAME));
+        sub.setText(getString(GameActivity.hasBundledAot(this)
+                ? R.string.launcher_subtitle_aot : R.string.launcher_subtitle, BuildConfig.VERSION_NAME));
         sub.setTextColor(Color.rgb(65, 65, 70));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         sub.setPadding(0, dp(2), 0, dp(18));
