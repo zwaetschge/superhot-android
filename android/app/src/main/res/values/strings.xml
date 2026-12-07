@@ -59,7 +59,10 @@
     <string name="vk_err_invalid_driver">Invalid Vulkan driver: select an Adrenotools .zip (meta.json + .so) or a .so driver library.</string>
     <string name="vk_err_import_failed">Driver import failed: %1$s</string>
     <string name="btn_copy_log">Copy Log</string>
+    <string name="btn_export_log">Export Log (GitHub)</string>
     <string name="msg_log_copied">Diagnostic log copied to clipboard.</string>
+    <string name="msg_log_exported">Diagnostic log exported successfully.</string>
+    <string name="err_log_export_failed">Log export failed: %1$s</string>
 
     <!-- Touch HUD buttons -->
     <string name="pad_fire">FIRE</string>

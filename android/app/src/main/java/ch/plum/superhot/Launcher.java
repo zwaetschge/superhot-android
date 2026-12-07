@@ -32,13 +32,17 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /** Localized (EN/DE) SUPERHOT launcher & game data importer. */
 public class Launcher extends Activity {
-    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_VK_DRIVER = 3;
+    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_VK_DRIVER = 3, EXPORT_LOG = 4;
     static final String PREFS = "superhot";
     static final String PREF_FULL_RES = "full_res";
     static final String PREF_TOUCH_HUD = "touch_hud";
@@ -54,7 +58,7 @@ public class Launcher extends Activity {
 
     private TextView status;
     private ProgressBar bar;
-    private Button play, importBtn, packBtn, vkImportBtn, vkRemoveBtn, copyLogBtn;
+    private Button play, importBtn, packBtn, vkImportBtn, vkRemoveBtn, copyLogBtn, exportLogBtn;
     private Spinner vkSpinner;
     private List<VulkanDriverManager.Option> vkOptions;
     private boolean vkSpinnerBinding = false;
@@ -216,18 +220,28 @@ public class Launcher extends Activity {
             refreshVulkanDriverUi();
             status.setText(R.string.vk_status_removed);
         });
+        LinearLayout.LayoutParams pVkImp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f);
+        pVkImp.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams pVkRem = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        vkRow.addView(vkImportBtn, pVkImp);
+        vkRow.addView(vkRemoveBtn, pVkRem);
+        col.addView(vkRow);
+
+        LinearLayout logRow = new LinearLayout(this);
+        logRow.setOrientation(LinearLayout.HORIZONTAL);
+        logRow.setPadding(0, dp(4), 0, 0);
         copyLogBtn = new Button(this);
         copyLogBtn.setText(R.string.btn_copy_log);
         copyLogBtn.setOnClickListener(v -> copyDiagnosticLog());
-        LinearLayout.LayoutParams pVkImp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f);
-        pVkImp.setMargins(0, 0, dp(6), 0);
-        LinearLayout.LayoutParams pVkRem = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
-        pVkRem.setMargins(0, 0, dp(6), 0);
-        LinearLayout.LayoutParams pLog = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f);
-        vkRow.addView(vkImportBtn, pVkImp);
-        vkRow.addView(vkRemoveBtn, pVkRem);
-        vkRow.addView(copyLogBtn, pLog);
-        col.addView(vkRow);
+        exportLogBtn = new Button(this);
+        exportLogBtn.setText(R.string.btn_export_log);
+        exportLogBtn.setOnClickListener(v -> startExportLog());
+        LinearLayout.LayoutParams pCopy = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        pCopy.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams pExp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f);
+        logRow.addView(copyLogBtn, pCopy);
+        logRow.addView(exportLogBtn, pExp);
+        col.addView(logRow);
         refreshVulkanDriverUi();
 
         TextView help = new TextView(this);
@@ -320,45 +334,79 @@ public class Launcher extends Activity {
         startActivityForResult(i, PICK_VK_DRIVER);
     }
 
-    private void copyDiagnosticLog() {
+    private static String probeGpuLabel() {
+        try {
+            File f = new File("/sys/class/kgsl/kgsl-3d0/gpu_model");
+            if (f.isFile() && f.canRead()) {
+                try (BufferedReader br = new BufferedReader(new java.io.FileReader(f))) {
+                    String line = br.readLine();
+                    if (line != null && !line.trim().isEmpty()) return line.trim();
+                }
+            }
+        } catch (Throwable ignored) {}
+        String soc = Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : "";
+        return (soc != null && !soc.isEmpty()) ? (Build.HARDWARE + " (" + soc + ")") : Build.HARDWARE;
+    }
+
+    private String buildDiagnosticLog(boolean fullForExport) {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         VulkanDriverManager.Config cfg = VulkanDriverManager.load(this, PREFS);
         StringBuilder sb = new StringBuilder();
         sb.append("=== SUPERHOT Android Diagnostic Header ===\n");
-        sb.append("APK: v").append(BuildConfig.VERSION_NAME).append(" (code ").append(BuildConfig.VERSION_CODE).append(")\n");
+        sb.append("APK: v").append(BuildConfig.VERSION_NAME).append(" (code ").append(BuildConfig.VERSION_CODE)
+          .append(", ").append(GameActivity.hasBundledAot(this) ? "AOT+JIT" : "Lazy JIT").append(")\n");
         sb.append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
           .append(" (Android ").append(Build.VERSION.RELEASE).append(", API ").append(Build.VERSION.SDK_INT).append(")\n");
-        sb.append("Resolution: ").append(prefs.getBoolean(PREF_FULL_RES, false)
-                ? "Native" : (GameActivity.RENDER_HEIGHT_DEFAULT + "p")).append("\n");
+        sb.append("GPU: ").append(probeGpuLabel()).append("\n");
+        sb.append("Vulkan Driver: ").append(VulkanDriverManager.describeActive(this, cfg)).append("\n");
         int tm = loadTouchMode(prefs);
         String tmStr = (tm == PadView.TOUCH_MODE_ON) ? "Always On" : (tm == PadView.TOUCH_MODE_OFF ? "Off" : "Auto");
-        sb.append("Touch Controls: ").append(tmStr).append(" | Native Gamepad: evdev Xbox 360\n");
-        sb.append("Vulkan Driver: ").append(VulkanDriverManager.describeActive(this, cfg)).append("\n");
+        sb.append("Resolution: ").append(prefs.getBoolean(PREF_FULL_RES, false)
+                ? "Native" : (GameActivity.RENDER_HEIGHT_DEFAULT + "p"))
+          .append(" | Touch: ").append(tmStr).append(" | Gamepad: evdev Xbox 360\n\n");
         File logFile = new File(userDir(this), "unity.log");
-        sb.append("Log file: ").append(logFile.exists() ? (logFile.length() + " bytes") : "none").append("\n\n");
+        long maxBytes = fullForExport ? (4L * 1024L * 1024L) : (256L * 1024L);
         if (logFile.isFile() && logFile.length() > 0) {
             try (RandomAccessFile raf = new RandomAccessFile(logFile, "r")) {
                 long len = raf.length();
-                long start = Math.max(0L, len - 256L * 1024L);
+                long start = Math.max(0L, len - maxBytes);
                 raf.seek(start);
                 byte[] buf = new byte[(int) (len - start)];
                 raf.readFully(buf);
-                sb.append("--- unity.log tail ---\n").append(new String(buf, StandardCharsets.UTF_8)).append('\n');
+                sb.append(start > 0 ? "--- unity.log tail ---\n" : "--- unity.log ---\n");
+                for (String line : new String(buf, StandardCharsets.UTF_8).split("\n")) {
+                    if (line.contains("VirtualFree") || line.contains("DeleteCriticalSection")) continue;
+                    sb.append(line).append('\n');
+                }
             } catch (Throwable ignored) {}
         }
         try {
-            Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-t", "200", "-s", "SUPERHOT:V", "AndroidRuntime:E", "DEBUG:V"});
+            Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-t", fullForExport ? "300" : "200",
+                    "-s", "SUPERHOT:V", "AndroidRuntime:E", "DEBUG:V"});
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 sb.append("--- logcat ---\n");
                 String line;
                 while ((line = br.readLine()) != null) sb.append(line).append('\n');
             }
         } catch (Throwable ignored) {}
+        return sb.toString();
+    }
+
+    private void copyDiagnosticLog() {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("SUPERHOT Log", sb.toString()));
+            cm.setPrimaryClip(ClipData.newPlainText("SUPERHOT Log", buildDiagnosticLog(false)));
         }
         Toast.makeText(this, R.string.msg_log_copied, Toast.LENGTH_SHORT).show();
+    }
+
+    private void startExportLog() {
+        String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TITLE, "superhot-log-" + ts + ".txt");
+        startActivityForResult(i, EXPORT_LOG);
     }
 
     private void pickPack() {
@@ -373,6 +421,29 @@ public class Launcher extends Activity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (req == EXPORT_LOG) {
+            exportLogBtn.setEnabled(false);
+            new Thread(() -> {
+                String err = null;
+                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    if (os == null) throw new java.io.IOException("cannot open output stream");
+                    os.write(buildDiagnosticLog(true).getBytes(StandardCharsets.UTF_8));
+                    os.flush();
+                } catch (Throwable t) {
+                    err = t.getMessage();
+                }
+                final String fErr = err;
+                ui.post(() -> {
+                    exportLogBtn.setEnabled(true);
+                    if (fErr == null) {
+                        Toast.makeText(this, R.string.msg_log_exported, Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, getString(R.string.err_log_export_failed, fErr), Toast.LENGTH_LONG).show();
+                    }
+                });
+            }, "sh-log-export").start();
+            return;
+        }
         if (req == PICK_VK_DRIVER) {
             vkImportBtn.setEnabled(false);
             new Thread(() -> {

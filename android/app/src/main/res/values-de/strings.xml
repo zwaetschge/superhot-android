@@ -59,7 +59,10 @@
     <string name="vk_err_invalid_driver">Ungültiger Vulkan-Treiber: Bitte ein Adrenotools-.zip (meta.json + .so) oder eine .so-Treiberdatei wählen.</string>
     <string name="vk_err_import_failed">Treiber-Import fehlgeschlagen: %1$s</string>
     <string name="btn_copy_log">Log kopieren</string>
+    <string name="btn_export_log">Log für GitHub exportieren</string>
     <string name="msg_log_copied">Diagnose-Log in die Zwischenablage kopiert.</string>
+    <string name="msg_log_exported">Diagnose-Log erfolgreich exportiert.</string>
+    <string name="err_log_export_failed">Log-Export fehlgeschlagen: %1$s</string>
 
     <!-- Touch HUD buttons -->
     <string name="pad_fire">FEUER</string>
