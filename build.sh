@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-VERSION="${SH_VERSION:-0.1.0}"
+VERSION="${SH_VERSION:-0.1.1}"
 IMAGE="${SH_BUILD_IMAGE:-fc2-build:1}"
 MONO_IMAGE="${SH_MONO_IMAGE:-tf-build:1}"
 
@@ -50,7 +50,19 @@ docker run --rm -v "$ROOT:/w" -w /w/android \
     -e SH_KEY_ALIAS="${SH_KEY_ALIAS:-}" \
     -e SH_KEY_PASSWORD="${SH_KEY_PASSWORD:-}" \
     "$IMAGE" \
-    bash -c 'echo "sdk.dir=/sdk" > local.properties && ./gradlew assembleRelease --no-daemon'
+    bash -c '
+set -euo pipefail
+echo "sdk.dir=/sdk" > local.properties
+./gradlew assembleRelease --no-daemon
+BT="$(ls -d /sdk/build-tools/* | sort -V | tail -n 1)"
+"$BT/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release.apk /tmp/sh-aligned.apk
+"$BT/apksigner" sign --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+    --ks "$SH_KEYSTORE" --ks-pass "pass:$SH_KEYSTORE_PASSWORD" \
+    --ks-key-alias "$SH_KEY_ALIAS" --key-pass "pass:$SH_KEY_PASSWORD" \
+    --out app/build/outputs/apk/release/app-release.apk /tmp/sh-aligned.apk
+"$BT/zipalign" -c -P 16 4 app/build/outputs/apk/release/app-release.apk
+"$BT/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk | head -n 10
+'
 
 mkdir -p "$ROOT/out"
 cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" \

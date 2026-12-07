@@ -147,11 +147,18 @@ typedef void *(*PFN_vkGetDeviceProcAddr_t)(void *, const char *);
 static PFN_vkGetInstanceProcAddr_t g_vkGIPA = NULL;
 static PFN_vkGetDeviceProcAddr_t   g_vkGDPA = NULL;
 
+#ifdef __ANDROID__
+extern void *sh_vk_load_driver(void);
+extern const char *sh_vk_driver_summary(void);
+#endif
+
 static void vk_ensure_loaded(void)
 {
     if (g_vk_dl) return;
 #ifdef __ANDROID__
-    g_vk_dl = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    g_vk_dl = sh_vk_load_driver();
+    if (!g_vk_dl) g_vk_dl = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    sh_log("[VK] %s", sh_vk_driver_summary());
 #else
     g_vk_dl = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!g_vk_dl) g_vk_dl = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);

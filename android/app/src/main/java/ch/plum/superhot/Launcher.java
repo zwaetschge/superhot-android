@@ -1,11 +1,15 @@
 package ch.plum.superhot;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -13,26 +17,38 @@ import android.os.ParcelFileDescriptor;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /** Localized (EN/DE) SUPERHOT launcher & game data importer. */
 public class Launcher extends Activity {
-    private static final int PICK_FOLDER = 1, PICK_PACK = 2;
+    private static final int PICK_FOLDER = 1, PICK_PACK = 2, PICK_VK_DRIVER = 3;
     static final String PREFS = "superhot";
     static final String PREF_FULL_RES = "full_res";
     static final String PREF_TOUCH_HUD = "touch_hud";
 
     private TextView status;
     private ProgressBar bar;
-    private Button play, importBtn, packBtn;
+    private Button play, importBtn, packBtn, vkImportBtn, vkRemoveBtn, copyLogBtn;
+    private Spinner vkSpinner;
+    private List<VulkanDriverManager.Option> vkOptions;
+    private boolean vkSpinnerBinding = false;
     private ParcelFileDescriptor packFd;
     private GameImporter importer;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -140,6 +156,51 @@ public class Launcher extends Activity {
         touchHud.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean(PREF_TOUCH_HUD, on).apply());
         col.addView(touchHud);
 
+        TextView vkLabel = new TextView(this);
+        vkLabel.setText(R.string.vk_section_title);
+        vkLabel.setTextColor(Color.rgb(40, 40, 46));
+        vkLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        vkLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        vkLabel.setPadding(dp(4), dp(14), 0, dp(4));
+        col.addView(vkLabel);
+
+        vkSpinner = new Spinner(this);
+        vkSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (vkSpinnerBinding || vkOptions == null || pos < 0 || pos >= vkOptions.size()) return;
+                VulkanDriverManager.setMode(Launcher.this, PREFS, vkOptions.get(pos).mode);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        col.addView(vkSpinner);
+
+        LinearLayout vkRow = new LinearLayout(this);
+        vkRow.setOrientation(LinearLayout.HORIZONTAL);
+        vkRow.setPadding(0, dp(6), 0, 0);
+        vkImportBtn = new Button(this);
+        vkImportBtn.setText(R.string.vk_btn_import);
+        vkImportBtn.setOnClickListener(v -> pickVulkanDriver());
+        vkRemoveBtn = new Button(this);
+        vkRemoveBtn.setText(R.string.vk_btn_remove);
+        vkRemoveBtn.setOnClickListener(v -> {
+            VulkanDriverManager.removeCustomDriver(this, PREFS);
+            refreshVulkanDriverUi();
+            status.setText(R.string.vk_status_removed);
+        });
+        copyLogBtn = new Button(this);
+        copyLogBtn.setText(R.string.btn_copy_log);
+        copyLogBtn.setOnClickListener(v -> copyDiagnosticLog());
+        LinearLayout.LayoutParams pVkImp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f);
+        pVkImp.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams pVkRem = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
+        pVkRem.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams pLog = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f);
+        vkRow.addView(vkImportBtn, pVkImp);
+        vkRow.addView(vkRemoveBtn, pVkRem);
+        vkRow.addView(copyLogBtn, pLog);
+        col.addView(vkRow);
+        refreshVulkanDriverUi();
+
         TextView help = new TextView(this);
         help.setTextColor(Color.rgb(75, 75, 82));
         help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
@@ -204,6 +265,70 @@ public class Launcher extends Activity {
         startActivityForResult(i, PICK_FOLDER);
     }
 
+    private void refreshVulkanDriverUi() {
+        VulkanDriverManager.Config cfg = VulkanDriverManager.load(this, PREFS);
+        vkOptions = VulkanDriverManager.buildOptions(this, cfg);
+        String[] labels = new String[vkOptions.size()];
+        int sel = 0;
+        for (int i = 0; i < vkOptions.size(); i++) {
+            labels[i] = vkOptions.get(i).label;
+            if (vkOptions.get(i).mode.equals(cfg.mode)) sel = i;
+        }
+        vkSpinnerBinding = true;
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        vkSpinner.setAdapter(ad);
+        vkSpinner.setSelection(sel, false);
+        vkSpinnerBinding = false;
+        vkRemoveBtn.setEnabled(VulkanDriverManager.hasCustomDriver(cfg));
+    }
+
+    private void pickVulkanDriver() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(i, PICK_VK_DRIVER);
+    }
+
+    private void copyDiagnosticLog() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        VulkanDriverManager.Config cfg = VulkanDriverManager.load(this, PREFS);
+        StringBuilder sb = new StringBuilder();
+        sb.append("=== SUPERHOT Android Diagnostic Header ===\n");
+        sb.append("APK: v").append(BuildConfig.VERSION_NAME).append(" (code ").append(BuildConfig.VERSION_CODE).append(")\n");
+        sb.append("Device: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+          .append(" (Android ").append(Build.VERSION.RELEASE).append(", API ").append(Build.VERSION.SDK_INT).append(")\n");
+        sb.append("Resolution: ").append(prefs.getBoolean(PREF_FULL_RES, false)
+                ? "Native" : (GameActivity.RENDER_HEIGHT_DEFAULT + "p")).append("\n");
+        sb.append("Vulkan Driver: ").append(VulkanDriverManager.describeActive(this, cfg)).append("\n");
+        File logFile = new File(userDir(this), "unity.log");
+        sb.append("Log file: ").append(logFile.exists() ? (logFile.length() + " bytes") : "none").append("\n\n");
+        if (logFile.isFile() && logFile.length() > 0) {
+            try (RandomAccessFile raf = new RandomAccessFile(logFile, "r")) {
+                long len = raf.length();
+                long start = Math.max(0L, len - 256L * 1024L);
+                raf.seek(start);
+                byte[] buf = new byte[(int) (len - start)];
+                raf.readFully(buf);
+                sb.append("--- unity.log tail ---\n").append(new String(buf, StandardCharsets.UTF_8)).append('\n');
+            } catch (Throwable ignored) {}
+        }
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-t", "200", "-s", "SUPERHOT:V", "AndroidRuntime:E", "DEBUG:V"});
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                sb.append("--- logcat ---\n");
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line).append('\n');
+            }
+        } catch (Throwable ignored) {}
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("SUPERHOT Log", sb.toString()));
+        }
+        Toast.makeText(this, R.string.msg_log_copied, Toast.LENGTH_SHORT).show();
+    }
+
     private void pickPack() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -216,6 +341,30 @@ public class Launcher extends Activity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (req == PICK_VK_DRIVER) {
+            vkImportBtn.setEnabled(false);
+            new Thread(() -> {
+                String okName = null;
+                String err = null;
+                try {
+                    okName = VulkanDriverManager.importFromUri(this, PREFS, uri);
+                } catch (Throwable t) {
+                    err = t.getMessage();
+                }
+                final String fName = okName;
+                final String fErr = err;
+                ui.post(() -> {
+                    vkImportBtn.setEnabled(true);
+                    refreshVulkanDriverUi();
+                    if (fName != null) {
+                        status.setText(getString(R.string.vk_status_imported, fName));
+                    } else {
+                        status.setText(getString(R.string.vk_err_import_failed, String.valueOf(fErr)));
+                    }
+                });
+            }, "sh-vk-import").start();
+            return;
+        }
         if (req == PICK_FOLDER) {
             beginWork(getString(R.string.status_importing_folder));
             GameImporter imp = importer;

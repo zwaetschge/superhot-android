@@ -29,6 +29,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     private static native void nativeSetSurface(Surface surface, int width, int height);
+    private static native void nativeConfigureVulkanDriver(String mode, String dir, String lib, String name, String tempDir);
+    static native String nativeGetVulkanDriverSummary();
     private static native void nativeStart(String gameDir, String userDir, int width, int height);
     private static native void nativeKey(int keysym, int scancode, boolean pressed);
     private static native void nativeMouseMove(int x, int y, float relDx, float relDy);
@@ -122,6 +124,9 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
             File gd = Launcher.gameDir(this);
             File ud = Launcher.userDir(this);
             ud.mkdirs();
+            VulkanDriverManager.Config vkCfg = VulkanDriverManager.load(this, Launcher.PREFS);
+            nativeConfigureVulkanDriver(vkCfg.mode, vkCfg.dir, vkCfg.lib, vkCfg.name,
+                    VulkanDriverManager.tempDir(this).getAbsolutePath());
             nativeStart(gd.getAbsolutePath(), ud.getAbsolutePath(), renderW, renderH);
         }
     }

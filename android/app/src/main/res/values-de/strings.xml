@@ -42,6 +42,21 @@
     <string name="msg_import_done">%1$d Dateien (%2$.2f GB) importiert. Bereit zum Spielen!</string>
     <string name="msg_unpack_done">%1$.2f GB entpackt. Bereit zum Spielen!</string>
 
+    <!-- Vulkan-Treiber & Diagnose -->
+    <string name="vk_section_title">Vulkan-Treiber</string>
+    <string name="vk_mode_auto">Auto</string>
+    <string name="vk_mode_turnip">Integrierter Turnip</string>
+    <string name="vk_mode_system">System</string>
+    <string name="vk_mode_custom">Benutzerdefiniert (%1$s)</string>
+    <string name="vk_btn_import">Treiber importieren (.zip / .so)…</string>
+    <string name="vk_btn_remove">Treiber entfernen</string>
+    <string name="vk_status_imported">Custom-Vulkan-Treiber importiert: %1$s</string>
+    <string name="vk_status_removed">Custom-Vulkan-Treiber entfernt (zurück auf Auto).</string>
+    <string name="vk_err_invalid_driver">Ungültiger Vulkan-Treiber: Bitte ein Adrenotools-.zip (meta.json + .so) oder eine .so-Treiberdatei wählen.</string>
+    <string name="vk_err_import_failed">Treiber-Import fehlgeschlagen: %1$s</string>
+    <string name="btn_copy_log">Log kopieren</string>
+    <string name="msg_log_copied">Diagnose-Log in die Zwischenablage kopiert.</string>
+
     <!-- Touch HUD buttons -->
     <string name="pad_fire">FEUER</string>
     <string name="pad_throw">WURF</string>

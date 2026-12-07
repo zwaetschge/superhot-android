@@ -42,6 +42,21 @@
     <string name="msg_import_done">Imported %1$d files (%2$.2f GB). Ready to play!</string>
     <string name="msg_unpack_done">Unpacked %1$.2f GB. Ready to play!</string>
 
+    <!-- Vulkan Driver & Diagnostics -->
+    <string name="vk_section_title">Vulkan Driver</string>
+    <string name="vk_mode_auto">Auto</string>
+    <string name="vk_mode_turnip">Bundled Turnip</string>
+    <string name="vk_mode_system">System</string>
+    <string name="vk_mode_custom">Custom (%1$s)</string>
+    <string name="vk_btn_import">Import Driver (.zip / .so)…</string>
+    <string name="vk_btn_remove">Remove Driver</string>
+    <string name="vk_status_imported">Custom Vulkan driver imported: %1$s</string>
+    <string name="vk_status_removed">Custom Vulkan driver removed (reset to Auto).</string>
+    <string name="vk_err_invalid_driver">Invalid Vulkan driver: select an Adrenotools .zip (meta.json + .so) or a .so driver library.</string>
+    <string name="vk_err_import_failed">Driver import failed: %1$s</string>
+    <string name="btn_copy_log">Copy Log</string>
+    <string name="msg_log_copied">Diagnostic log copied to clipboard.</string>
+
     <!-- Touch HUD buttons -->
     <string name="pad_fire">FIRE</string>
     <string name="pad_throw">THROW</string>

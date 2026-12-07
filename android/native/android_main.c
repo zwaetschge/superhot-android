@@ -17,6 +17,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+extern void sh_vk_configure_driver(const char *mode, const char *drv_dir, const char *drv_lib,
+                                   const char *drv_name, const char *temp_dir);
+extern const char *sh_vk_driver_summary(void);
+extern const char *sh_vk_gpu_summary(void);
+
 static pthread_mutex_t g_win_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  g_win_cv = PTHREAD_COND_INITIALIZER;
 static ANativeWindow  *g_win    = NULL;
@@ -38,6 +43,7 @@ static void *game_thread_fn(void *arg)
 
     sh_log("[ANDROID] game thread starting: gamedir=%s userdir=%s win=%p (%dx%d)",
            sh_gamedir, sh_userdir, (void *)win, w, h);
+    sh_log("[ANDROID] %s | GPU: %s", sh_vk_driver_summary(), sh_vk_gpu_summary());
 
     setenv("HOME", sh_userdir, 1);
     setenv("XDG_CONFIG_HOME", sh_userdir, 1);
@@ -123,6 +129,32 @@ Java_ch_plum_superhot_GameActivity_nativeSetSurface(JNIEnv *env, jobject thiz,
         sh_set_native_window(NULL, g_req_w, g_req_h);
     }
     pthread_mutex_unlock(&g_win_mu);
+}
+
+JNIEXPORT void JNICALL
+Java_ch_plum_superhot_GameActivity_nativeConfigureVulkanDriver(
+    JNIEnv *env, jclass cls,
+    jstring jMode, jstring jDir, jstring jLib, jstring jName, jstring jTempDir)
+{
+    (void)cls;
+    const char *mode = jMode ? (*env)->GetStringUTFChars(env, jMode, NULL) : "";
+    const char *dir  = jDir  ? (*env)->GetStringUTFChars(env, jDir, NULL)  : "";
+    const char *lib  = jLib  ? (*env)->GetStringUTFChars(env, jLib, NULL)  : "";
+    const char *name = jName ? (*env)->GetStringUTFChars(env, jName, NULL) : "";
+    const char *tmp  = jTempDir ? (*env)->GetStringUTFChars(env, jTempDir, NULL) : "";
+    sh_vk_configure_driver(mode, dir, lib, name, tmp);
+    if (jMode) (*env)->ReleaseStringUTFChars(env, jMode, mode);
+    if (jDir)  (*env)->ReleaseStringUTFChars(env, jDir, dir);
+    if (jLib)  (*env)->ReleaseStringUTFChars(env, jLib, lib);
+    if (jName) (*env)->ReleaseStringUTFChars(env, jName, name);
+    if (jTempDir) (*env)->ReleaseStringUTFChars(env, jTempDir, tmp);
+}
+
+JNIEXPORT jstring JNICALL
+Java_ch_plum_superhot_GameActivity_nativeGetVulkanDriverSummary(JNIEnv *env, jclass cls)
+{
+    (void)cls;
+    return (*env)->NewStringUTF(env, sh_vk_driver_summary());
 }
 
 JNIEXPORT void JNICALL
